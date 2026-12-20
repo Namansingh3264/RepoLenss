@@ -107,7 +107,8 @@ async def stream_chat(
                 repo_id=session.repo_id,
                 session_id=session.id,
                 query=req.query,
-                db=session_db
+                db=session_db,
+                turn_started=user_msg.created_at
             ):
                 yield sse_chunk
 
