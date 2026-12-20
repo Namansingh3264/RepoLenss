@@ -239,10 +239,10 @@ class RAGService:
         user_prompt = f"Prior conversation (context only):\n{conversation}\nSource excerpts:\n{combined_context}\n\nQuestion: {query}"
 
         missing_topics = []
-        rejected_cited_claim = False
+        rejected_prose = False
 
         def checked_paragraph(paragraph):
-            nonlocal rejected_cited_claim
+            nonlocal rejected_prose
             lines = []
             for line in paragraph.splitlines():
                 if line.strip().startswith("MISSING:"):
@@ -263,8 +263,8 @@ class RAGService:
             if (has_valid_citations(paragraph, evidence) and not re.search(r"\[S\d+\]", paragraph)
                     and supported_exception_claims(paragraph, evidence)):
                 return paragraph.strip()
-            if re.search(r"\[S\d+\]|:L\d+-L\d+\]", paragraph):
-                rejected_cited_claim = True
+            if paragraph.strip():
+                rejected_prose = True
             return ""
 
         # Step 2: Stream tokens from LLM
@@ -300,8 +300,8 @@ class RAGService:
                 full_response_text += "\n\n" + notice
                 yield f"data: {json.dumps({'type': 'token', 'content': notice})}\n\n"
             buffer = checked_paragraph(buffer)
-            if not buffer and not full_response_text and rejected_cited_claim:
-                # Retry only an invalid cited answer, never a model's plain abstention.
+            if not buffer and not full_response_text and rejected_prose:
+                # Retry rejected prose, never a model's plain abstention.
                 try:
                     repair = "".join([part async for part in LLMProvider.stream_completion(
                         prompt=user_prompt,

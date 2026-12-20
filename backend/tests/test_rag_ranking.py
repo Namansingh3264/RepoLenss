@@ -44,3 +44,14 @@ def test_partial_answer_keeps_only_valid_claims_and_requested_gaps(monkeypatch):
     assert "[db.js:L2-L2]" in text and "do not establish migration" in text
     assert "SQL" not in text and "rollback" not in text
     assert events[-1]["origin"] == "model"
+
+    async def uncited_then_cited(prompt, system_prompt):
+        if "failed validation" in system_prompt:
+            yield "The connection uses db.connect(uri). [S1]"
+        else:
+            yield "An unverified first attempt."
+    monkeypatch.setattr(rag.LLMProvider, "stream_completion", uncited_then_cited)
+    retry_events = asyncio.run(run())
+    answer = "".join(e["content"] for e in retry_events if e["type"] == "token")
+    assert "first attempt" not in answer and "[db.js:L2-L2]" in answer
+    assert retry_events[-1]["origin"] == "model"
