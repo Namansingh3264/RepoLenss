@@ -72,6 +72,7 @@ class RAGService:
         dependencies = bool(re.search(r"\b(dependenc\w*|lockfiles?|versions?|requires?|requirements|packages?)\b", query, re.I))
         overview = bool(re.search(r"\b(overview|architecture|install|setup|purpose)\b|what does this", query, re.I))
         manifests = {"package.json", "pyproject.toml", "requirements.txt", "cargo.toml", "go.mod", "pom.xml"}
+        concepts = {re.sub(r"(?:ion|ing|ed|s)$", "", term) for term in words if len(term) > 4}
         for item in BM25Service._chunks_map.get(repo_id, []):
             name = PurePosixPath(item["file_path"]).name.lower()
             symbol = (item.get("symbol_name") or "").lower()
@@ -79,16 +80,23 @@ class RAGService:
             exact = name in words or stem in words or (symbol and symbol in words and symbol not in {"module_scope", "anonymous"})
             manifest = dependencies and name in manifests
             readme = overview and name.startswith("readme") and "/" not in item["file_path"]
-            if not (exact or manifest or readme):
+            symbol_match = bool(concepts.intersection(BM25Service.tokenize(symbol))) if symbol not in {"anonymous", "module_scope"} else False
+            if not (exact or manifest or readme or symbol_match):
                 continue
             cid = f"{item['file_path']}#L{item['start_line']}-L{item['end_line']}"
             chunks_map.setdefault(cid, {**item, "id": cid})
-            bonus = 0.045 if exact else 0.026
+            bonus = 0.045 if exact else (0.02 if symbol_match else 0.026)
             if manifest and re.search(r'^\s*(?:dependencies\s*=|"dependencies"\s*:)', item["content"], re.M):
                 bonus += 0.02
             scores[cid] = scores.get(cid, 0) + bonus
+        # Prefer a matching implementation when prose and code both match.
         for cid in scores:
             path = chunks_map[cid]["file_path"]
+            chunk = chunks_map[cid]
+            if chunk.get("language") in {"javascript", "typescript", "python", "go", "rust", "java"}:
+                calls = re.findall(r"\.(\w+)\s*\(", chunk["content"])
+                if any(call.lower() in concepts for call in calls):
+                    scores[cid] += 0.025
             if is_generated_asset(path) and not dependencies and PurePosixPath(path).name.lower() not in words:
                 scores[cid] *= 0.05
         sorted_cids = sorted(scores.keys(), key=lambda k: scores[k], reverse=True)[:top_k]
@@ -137,7 +145,7 @@ class RAGService:
         # Step 1: Retrieve context chunks
         retrieval_query = query
         conversation = ""
-        if turn_started and re.search(r"\b(it|its|that|those|they|them|this function|more detail|elaborate|continue)\b", clean_q):
+        if turn_started and re.search(r"\b(it|its|that|those|they|them|this function|more detail|elaborate|continue|what about|and how|and why)\b", clean_q):
             turns = (await db.execute(select(ChatMessage).where(
                 ChatMessage.session_id == session_id, ChatMessage.created_at < turn_started
             ).order_by(ChatMessage.created_at.desc()).limit(4))).scalars().all()
@@ -145,7 +153,14 @@ class RAGService:
                 conversation += f"{turn.role}: {turn.content[:650]}\n"
                 if turn.role == "user":
                     retrieval_query += " " + turn.content[:220]
-        chunks = await asyncio.to_thread(self.hybrid_search, repo_id, retrieval_query, 5)
+        candidates = await asyncio.to_thread(self.hybrid_search, repo_id, retrieval_query, 10)
+        chunks, deferred = [], []
+        counts = {}
+        for candidate in candidates:
+            path = candidate["file_path"]
+            counts[path] = counts.get(path, 0) + 1
+            (chunks if counts[path] <= 2 else deferred).append(candidate)
+        chunks = (chunks + deferred)[:5]
 
         citations = []
         context_blocks = []
@@ -212,7 +227,10 @@ class RAGService:
             "Use conversation only to resolve references, never as evidence. Explain the supported parts of the question, "
             "including relevant inputs, behavior and results. If only part is known, explain that part. "
             "Use the language of the question. Give up to three paragraphs. End every supported paragraph "
-            "with its evidence IDs such as [S1]. For uncertain or unavailable information reply INSUFFICIENT_EVIDENCE. "
+            "with its evidence IDs such as [S1]. Treat each requested topic independently. Always explain the "
+            "supported topics first. For each unanswered topic emit a separate final line 'MISSING: topic', "
+            "copying the short topic verbatim from the current question. Never claim missing behavior is absent. "
+            "Use INSUFFICIENT_EVIDENCE alone only if no part of the question can be answered. "
             "Every factual sentence must follow directly from its cited lines. Omit background knowledge, "
             "guarantees and inferred intent. For exception behaviour reproduce the exact source sentence "
             "or raise statement on its own line, with a citation. Omit it if the source does not state the cause. "
@@ -220,7 +238,21 @@ class RAGService:
         )
         user_prompt = f"Prior conversation (context only):\n{conversation}\nSource excerpts:\n{combined_context}\n\nQuestion: {query}"
 
+        missing_topics = []
+        rejected_cited_claim = False
+
         def checked_paragraph(paragraph):
+            nonlocal rejected_cited_claim
+            lines = []
+            for line in paragraph.splitlines():
+                if line.strip().startswith("MISSING:"):
+                    topic = line.strip()[8:].strip().strip(".?!")
+                    if (re.fullmatch(r"[\w /.-]{1,80}", topic) and topic.casefold() in query.casefold()
+                            and topic not in missing_topics):
+                        missing_topics.append(topic)
+                elif line.strip() != "INSUFFICIENT_EVIDENCE":
+                    lines.append(line)
+            paragraph = "\n".join(lines)
             paragraph = re.sub(r"\[\s*s\d+(?:\s*,\s*s\d+)*\s*\]",
                                lambda m: "".join(f"[S{n}]" for n in re.findall(r"\d+", m[0])), paragraph, flags=re.I)
             if "INSUFFICIENT_EVIDENCE" in paragraph:
@@ -231,6 +263,8 @@ class RAGService:
             if (has_valid_citations(paragraph, evidence) and not re.search(r"\[S\d+\]", paragraph)
                     and supported_exception_claims(paragraph, evidence)):
                 return paragraph.strip()
+            if re.search(r"\[S\d+\]|:L\d+-L\d+\]", paragraph):
+                rejected_cited_claim = True
             return ""
 
         # Step 2: Stream tokens from LLM
@@ -266,6 +300,18 @@ class RAGService:
                 full_response_text += "\n\n" + notice
                 yield f"data: {json.dumps({'type': 'token', 'content': notice})}\n\n"
             buffer = checked_paragraph(buffer)
+            if not buffer and not full_response_text and rejected_cited_claim:
+                # Retry only an invalid cited answer, never a model's plain abstention.
+                try:
+                    repair = "".join([part async for part in LLMProvider.stream_completion(
+                        prompt=user_prompt,
+                        system_prompt=system_prompt + " Your previous formatting or claim failed validation. "
+                        "Write one short directly supported sentence per paragraph ending in [S#]. "
+                        "Focus on the normal execution path. Put any missing topic on a separate MISSING: line."
+                    )])
+                    buffer = "\n\n".join(filter(None, (checked_paragraph(p) for p in repair.split("\n\n"))))
+                except ProviderUnavailable:
+                    pass
             if buffer:
                 if not full_response_text:
                     buffer = f"**Generated with {settings.LLM_PROVIDER.capitalize()}**\n\n" + buffer
@@ -273,8 +319,12 @@ class RAGService:
                 full_response_text += buffer
                 yield f"data: {json.dumps({'type': 'token', 'content': buffer})}\n\n"
             if not full_response_text:
-                full_response_text = "The response could not be grounded in the retrieved source. Inspect the excerpts above."
+                full_response_text = "I couldn't verify an answer from the retrieved source."
                 yield f"data: {json.dumps({'type': 'token', 'content': full_response_text})}\n\n"
+            if missing_topics and origin != "provider_error":
+                gap = "\n\nThe retrieved excerpts do not establish " + ", ".join(missing_topics) + "."
+                full_response_text += gap
+                yield f"data: {json.dumps({'type': 'token', 'content': gap})}\n\n"
 
         db.add(ChatMessage(session_id=session_id, role="assistant", content=full_response_text, citations=citations))
         await db.commit()

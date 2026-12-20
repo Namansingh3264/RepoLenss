@@ -18,3 +18,29 @@ def test_explicit_source_and_dependency_manifest_survive_candidate_cutoff(monkey
     assert service.hybrid_search("repo", "Explain useWebRTC")[0]["file_path"] == source["file_path"]
     assert service.hybrid_search("repo", "Identify dependencies")[0]["file_path"] == manifest["file_path"]
     assert service.hybrid_search("repo", "Explain package-lock.json")[0]["file_path"] == noise["file_path"]
+
+
+def test_partial_answer_keeps_only_valid_claims_and_requested_gaps(monkeypatch):
+    import asyncio
+    import json
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, Mock
+    from app.services import rag_service as rag
+
+    service = object.__new__(RAGService)
+    service.hybrid_search = lambda *args: [dict(file_path="db.js", start_line=2, end_line=2,
+                                                content="db.connect(uri)", language="javascript")]
+    async def stream(**kwargs):
+        yield "The code calls db.connect(uri). [S1]\nMISSING: migration\n\n"
+        yield "It uses SQL. [S9]\n\nMISSING: automatic rollback"
+    monkeypatch.setattr(rag.settings, "LLM_PROVIDER", "groq")
+    monkeypatch.setattr(rag.LLMProvider, "stream_completion", stream)
+    db = SimpleNamespace(add=Mock(), commit=AsyncMock())
+    async def run():
+        return [json.loads(x[6:]) async for x in service.stream_rag_response(
+            "repo", "session", "How does connection and migration work?", db)]
+    events = asyncio.run(run())
+    text = "".join(e["content"] for e in events if e["type"] == "token")
+    assert "[db.js:L2-L2]" in text and "do not establish migration" in text
+    assert "SQL" not in text and "rollback" not in text
+    assert events[-1]["origin"] == "model"
