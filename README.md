@@ -2,7 +2,7 @@
 
 **Intelligent Codebase Understanding Engine**
 
-[Project repository](https://github.com/Namansingh3264/RepoLens)
+[Project repository](https://github.com/Namansingh3264/RepoLenss)
 
 ![RepoLens landing page](docs/images/landing.png)
 
@@ -75,7 +75,7 @@ In `frontend`, run `npm.cmd run build`, then `npm.cmd run preview -- --host 127.
 
 ## Deployment
 
-The [RepoLens frontend](https://repolens-black.vercel.app) is deployed on Vercel Hobby. The [Render Free backend](https://repolens-api-dadh.onrender.com/health) serves the ONNX retrieval engine and Groq chat. Supabase Free stores accounts, chat and private repository snapshots. The [frontend health route](https://repolens-black.vercel.app/api/health) reaches the same worker. The [RepoLens source repository](https://github.com/Namansingh3264/RepoLens) retains the upstream history.
+The [RepoLens frontend](https://repolens-black.vercel.app) is deployed on Vercel Hobby. The [Render Free backend](https://repolens-api-dadh.onrender.com/health) serves the ONNX retrieval engine and Groq chat. Supabase Free stores accounts, chat and private repository snapshots. The [frontend health route](https://repolens-black.vercel.app/api/health) reaches the same worker. The [RepoLens source repository](https://github.com/Namansingh3264/RepoLenss) contains the maintained source snapshot. Earlier history is preserved in the [original deployment repository](https://github.com/Namansingh3264/RepoLens).
 
 The local regression run on December 18 passed all 21 tests, including the Docker API workflow. Mobile Chrome loaded the public landing and login routes without horizontal overflow or console errors. The public PWA manifest returned HTTP 200. Live Groq generation through Docker has been verified using `openai/gpt-oss-20b`. The client receives source citations first, followed by generated paragraphs as they pass the citation check. From the repository root, run `backend\.venv\Scripts\python.exe backend\tests\live_model_review.py --base http://127.0.0.1:8080/api --smoke` for the opt-in public-source check. This uses the configured Groq account's token allowance. File and line checks verify the cited location. Chat withholds a paragraph if a sentence attributing exception behaviour cannot be found in its cited lines. Other explanations remain generated interpretations. For example, timestamp expiry alone does not establish replay prevention.
 
@@ -91,7 +91,7 @@ Render Free can sleep while idle and has ephemeral local disk. Supabase Free can
 
 ## Maintainer
 
-[Naman Singh (@Namansingh3264)](https://github.com/Namansingh3264) is the sole current maintainer of RepoLens. Report issues in the [RepoLens issue tracker](https://github.com/Namansingh3264/RepoLens/issues).
+[Naman Singh (@Namansingh3264)](https://github.com/Namansingh3264) is the sole current maintainer of RepoLens. Report issues in the [RepoLens issue tracker](https://github.com/Namansingh3264/RepoLenss/issues).
 
 ## Attribution
 

@@ -137,3 +137,7 @@ On Render Free, the same Paarley ZIP went from 347.67 s to 162.87 s from reposit
 The expected file appeared in the top five for two of three labeled queries both before and after the change. Mean reciprocal rank fell from 0.40 to 0.25. The deployed worker generated a Groq answer with five citation previews that matched the source, and the generated lockfile remained readable.
 
 Final production smoke verified the public footer link and author metadata, ONNX health, login and persisted 816/816 progress on the original benchmark fixture. The first health request timed out at 30 seconds; the API checks passed on retry. No new deployment or database changes were required for the documentation checkpoint.
+
+## Production repository migration
+
+The verified source snapshot was imported as commit 4827bbc under Naman Singh. The development repository is [Namansingh3264/RepoLenss](https://github.com/Namansingh3264/RepoLenss). The original repository and complete history bundle are retained for rollback.
