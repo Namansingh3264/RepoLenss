@@ -1,6 +1,19 @@
 ﻿# RepoLens
 
-![React](https://img.shields.io/badge/React-frontend-20232a) ![FastAPI](https://img.shields.io/badge/FastAPI-backend-087e76) ![ONNX Runtime](https://img.shields.io/badge/ONNX_Runtime-CPU_inference-51419b)
+![React](https://img.shields.io/badge/React-20232A?style=for-the-badge&logo=react&logoColor=61DAFB)
+![FastAPI](https://img.shields.io/badge/FastAPI-009688?style=for-the-badge&logo=fastapi&logoColor=white)
+![Python](https://img.shields.io/badge/Python-3776AB?style=for-the-badge&logo=python&logoColor=white)
+![RAG](https://img.shields.io/badge/RAG-Retrieval_Augmented_Generation-8B5CF6?style=for-the-badge)
+![Groq](https://img.shields.io/badge/Groq-GPT_OSS_20B-F55036?style=for-the-badge)
+![ChromaDB](https://img.shields.io/badge/ChromaDB-Vector_Search-FF6B35?style=for-the-badge)
+![ONNX](https://img.shields.io/badge/ONNX-Runtime-51419B?style=for-the-badge&logo=onnx)
+![BM25](https://img.shields.io/badge/BM25_+_RRF-Hybrid_Retrieval-7C3AED?style=for-the-badge)
+![Tree Sitter](https://img.shields.io/badge/Tree_Sitter-AST_Parsing-2563EB?style=for-the-badge)
+![GSAP](https://img.shields.io/badge/GSAP-88CE02?style=for-the-badge&logo=gsap&logoColor=black)
+![Supabase](https://img.shields.io/badge/Supabase-3FCF8E?style=for-the-badge&logo=supabase&logoColor=white)
+![Docker](https://img.shields.io/badge/Docker-2496ED?style=for-the-badge&logo=docker&logoColor=white)
+![Vercel](https://img.shields.io/badge/Vercel-000000?style=for-the-badge&logo=vercel&logoColor=white)
+![Render](https://img.shields.io/badge/Render-46E3B7?style=for-the-badge&logo=render&logoColor=black)
 
 # RepoLens — Intelligent Codebase Understanding Engine
 
