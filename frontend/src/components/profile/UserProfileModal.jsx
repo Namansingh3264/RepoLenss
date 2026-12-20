@@ -15,11 +15,14 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import { useRepo } from '../../context/RepoContext';
 
+import { hasGroqConsent, revokeGroqConsent } from '../../services/groqConsent';
+
 const UserProfileModal = ({ isOpen, onClose }) => {
   const { user, logout } = useAuth();
   const { repositories, activeRepo } = useRepo();
   const [copiedId, setCopiedId] = useState(false);
 
+  const [, refreshPermissions] = useState(0);
   if (!isOpen) return null;
 
   const totalChunks = repositories.reduce((acc, r) => acc + (r.total_chunks || 0), 0);
@@ -65,7 +68,7 @@ const UserProfileModal = ({ isOpen, onClose }) => {
         </div>
 
         {/* Content Body */}
-        <div className="p-6 space-y-6">
+        <div className="p-6 space-y-6 max-h-[75dvh] overflow-y-auto">
           {/* User Hero Banner */}
           <div className="flex items-center space-x-4 p-4 rounded-2xl bg-slate-50 dark:bg-[#181C26] border border-slate-200 dark:border-slate-800">
             <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-brand-600 to-indigo-600 border-2 border-brand-400/40 flex items-center justify-center text-lg font-black text-white shadow-lg shadow-brand-500/20 flex-shrink-0">
@@ -114,6 +117,19 @@ const UserProfileModal = ({ isOpen, onClose }) => {
               <div className="text-[10px] text-slate-500 dark:text-slate-400 uppercase tracking-wider font-medium">Files Indexed</div>
             </div>
           </div>
+
+          <section aria-label="Groq permissions" className="space-y-2 text-sm">
+            <h4 className="font-semibold">Groq permissions on this browser</h4>
+            {repositories.some(repo => hasGroqConsent(user?.id, repo.id)) ? repositories.filter(repo => hasGroqConsent(user?.id, repo.id)).map(repo => (
+              <div key={repo.id} className="flex items-center justify-between gap-3">
+                <span className="truncate">{repo.name}</span>
+                <button className="underline" aria-label={`Revoke Groq access for ${repo.name}`} onClick={() => {
+                  revokeGroqConsent(user.id, repo.id);
+                  refreshPermissions(n => n + 1);
+                }}>Revoke</button>
+              </div>
+            )) : <p className="text-xs">No repositories have saved permission.</p>}
+          </section>
 
           {/* Details Section */}
           <div className="space-y-2.5 rounded-2xl bg-slate-50 dark:bg-[#181C26] border border-slate-200 dark:border-slate-800 p-4 text-xs">

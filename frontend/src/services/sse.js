@@ -1,8 +1,11 @@
+import { approveExternalRequest } from './groqConsent';
+
 /**
  * Helper to stream Server-Sent Events (SSE) from FastAPI endpoint
  */
 export async function streamChatResponse({
   sessionId,
+  repoId,
   query,
   signal,
   onCitation,
@@ -28,7 +31,7 @@ export async function streamChatResponse({
     let response = await send();
     if (response.status === 428) {
       const { detail } = await response.json();
-      if (!window.confirm(detail)) throw new Error('External processing declined.');
+      if (signal?.aborted || !approveExternalRequest(detail, repoId, token)) throw new Error('External processing declined.');
       response = await send(true);
     }
     if (!response.ok) {

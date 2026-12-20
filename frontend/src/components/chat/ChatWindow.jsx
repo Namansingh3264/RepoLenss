@@ -163,6 +163,7 @@ const ChatWindow = () => {
     await streamChatResponse({
       signal: abortControllerRef.current.signal,
       sessionId: currentSessionId,
+      repoId: activeSessionId ? sessions.find(s => s.id === currentSessionId)?.repo_id : activeRepo.id,
       query,
       onCitation: (citations) => {
         setMessages(prev => {

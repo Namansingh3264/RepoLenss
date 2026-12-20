@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { approveExternalRequest } from './groqConsent';
 
 const getApiBaseUrl = () => {
   if (import.meta.env.VITE_API_URL) {
@@ -33,7 +34,9 @@ api.interceptors.response.use(
   (response) => response,
   (error) => {
     if (error.response?.status === 428 && !error.config.headers['X-RepoLens-External']
-        && window.confirm(error.response.data.detail)) {
+        && approveExternalRequest(error.response.data.detail,
+          /^\/repos\/([^/]+)\/(?:generate-readme|explain-symbol)$/.exec(error.config.url)?.[1],
+          error.config.headers.Authorization?.replace(/^Bearer /, ''))) {
       error.config.headers['X-RepoLens-External'] = 'allow';
       return api.request(error.config);
     }
