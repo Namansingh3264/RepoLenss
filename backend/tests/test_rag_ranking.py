@@ -31,6 +31,9 @@ def test_partial_answer_keeps_only_valid_claims_and_requested_gaps(monkeypatch):
     service.hybrid_search = lambda *args: [dict(file_path="db.js", start_line=2, end_line=2,
                                                 content="db.connect(uri)", language="javascript")]
     async def stream(**kwargs):
+        if "Answer only this part of the question: migration." in kwargs["prompt"]:
+            yield "INSUFFICIENT_EVIDENCE"
+            return
         yield "The code calls db.connect(uri). [S1]\nMISSING: migration\n\n"
         yield "It uses SQL. [S9]\n\nMISSING: automatic rollback"
     monkeypatch.setattr(rag.settings, "LLM_PROVIDER", "groq")
@@ -46,7 +49,9 @@ def test_partial_answer_keeps_only_valid_claims_and_requested_gaps(monkeypatch):
     assert events[-1]["origin"] == "model"
 
     async def uncited_then_cited(prompt, system_prompt):
-        if "failed validation" in system_prompt:
+        if "Answer only this part of the question: migration." in prompt:
+            yield "INSUFFICIENT_EVIDENCE"
+        elif "failed validation" in system_prompt:
             yield "The connection uses db.connect(uri). [S1]"
         else:
             yield "An unverified first attempt."

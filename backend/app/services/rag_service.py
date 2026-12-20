@@ -279,45 +279,49 @@ class RAGService:
                 full_response_text += token
                 yield f"data: {json.dumps({'type': 'token', 'content': token})}\n\n"
         else:
-            buffer = ""
+            # A successful answer to one part must not mask abstention on another.
+            compound = re.fullmatch(r"how (?:do|does) (.{1,70}?) and (.{1,70}?) work[?.!]*", query.strip(), re.I)
+            topics = compound.groups() if compound else (None,)
+
+            async def validated_parts(prompt, instructions):
+                pending = ""
+                async for token in LLMProvider.stream_completion(prompt=prompt, system_prompt=instructions):
+                    pending += token
+                    while "\n\n" in pending:
+                        paragraph, pending = pending.split("\n\n", 1)
+                        if approved := checked_paragraph(paragraph):
+                            yield approved
+                if approved := checked_paragraph(pending):
+                    yield approved
+
             try:
-                async for token in LLMProvider.stream_completion(prompt=user_prompt, system_prompt=system_prompt):
-                    buffer += token
-                    while "\n\n" in buffer:
-                        paragraph, buffer = buffer.split("\n\n", 1)
-                        paragraph = checked_paragraph(paragraph)
-                        if paragraph:
+                for topic in topics:
+                    prompt = user_prompt
+                    if topic:
+                        prompt += f"\nAnswer only this part of the question: {topic}. Use the implementation when shown. "
+                        prompt += "If these excerpts do not demonstrate this specific behavior, reply INSUFFICIENT_EVIDENCE."
+                    accepted = False
+                    instructions = system_prompt + " Explain normal execution first. Omit incidental error handling unless asked."
+                    for attempt in range(2):
+                        rejected_prose = False
+                        async for paragraph in validated_parts(prompt, instructions):
                             if not full_response_text:
                                 paragraph = f"**Generated with {settings.LLM_PROVIDER.capitalize()}**\n\n" + paragraph
                             origin = "model"
+                            accepted = True
                             paragraph += "\n\n"
                             full_response_text += paragraph
                             yield f"data: {json.dumps({'type': 'token', 'content': paragraph})}\n\n"
+                        if accepted or not rejected_prose:
+                            break
+                        instructions += " Your previous answer failed validation. Return one directly supported sentence ending in [S1] or the correct evidence ID."
+                    if topic and not accepted and topic not in missing_topics:
+                        missing_topics.append(topic)
             except ProviderUnavailable:
-                buffer = ""
                 origin = "provider_error"
                 notice = "Model provider unavailable. The source excerpts above are available for inspection."
                 full_response_text += "\n\n" + notice
                 yield f"data: {json.dumps({'type': 'token', 'content': notice})}\n\n"
-            buffer = checked_paragraph(buffer)
-            if not buffer and not full_response_text and rejected_prose:
-                # Retry rejected prose, never a model's plain abstention.
-                try:
-                    repair = "".join([part async for part in LLMProvider.stream_completion(
-                        prompt=user_prompt,
-                        system_prompt=system_prompt + " Your previous formatting or claim failed validation. "
-                        "Write one short directly supported sentence per paragraph ending in [S#]. "
-                        "Focus on the normal execution path. Put any missing topic on a separate MISSING: line."
-                    )])
-                    buffer = "\n\n".join(filter(None, (checked_paragraph(p) for p in repair.split("\n\n"))))
-                except ProviderUnavailable:
-                    pass
-            if buffer:
-                if not full_response_text:
-                    buffer = f"**Generated with {settings.LLM_PROVIDER.capitalize()}**\n\n" + buffer
-                origin = "model"
-                full_response_text += buffer
-                yield f"data: {json.dumps({'type': 'token', 'content': buffer})}\n\n"
             if not full_response_text:
                 full_response_text = "I couldn't verify an answer from the retrieved source."
                 yield f"data: {json.dumps({'type': 'token', 'content': full_response_text})}\n\n"
