@@ -1,0 +1,30 @@
+services:
+  backend:
+    build: ./backend
+    env_file: ./backend/.env
+    environment:
+      APP_ENV: production
+      DATABASE_URL: sqlite+aiosqlite:///./data/repolens.db
+      STORAGE_DIR: ./data/container/repos
+      CHROMA_PERSIST_DIR: ./data/container/chroma
+      OLLAMA_BASE_URL: http://host.docker.internal:11434
+      HF_HOME: /app/data/huggingface
+    ports:
+      - "127.0.0.1:${REPOLENS_API_PORT:-8001}:8000"
+    volumes:
+      - ./backend/data:/app/data
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8000/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    restart: unless-stopped
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "127.0.0.1:8080:80"
+    depends_on:
+      - backend
+    restart: unless-stopped
