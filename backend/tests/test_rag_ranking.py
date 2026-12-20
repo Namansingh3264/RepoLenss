@@ -60,3 +60,12 @@ def test_partial_answer_keeps_only_valid_claims_and_requested_gaps(monkeypatch):
     answer = "".join(e["content"] for e in retry_events if e["type"] == "token")
     assert "first attempt" not in answer and "[db.js:L2-L2]" in answer
     assert retry_events[-1]["origin"] == "model"
+
+
+def test_cited_call_uses_executable_syntax_and_exact_source_lines():
+    from app.services.rag_service import cited_call
+    evidence = [dict(file_path="db.js", start_line=4, end_line=7, language="javascript",
+                     content="// wrong.connect(password)\nconst text = 'fake.connect(uri)'\nawait mongoose\n.connect(process.env.URI)")]
+    answer = cited_call("database connection", evidence)
+    assert "mongoose.connect" in answer and "process.env.URI" in answer and "[db.js:L6-L7]" in answer
+    assert not cited_call("migration", evidence)

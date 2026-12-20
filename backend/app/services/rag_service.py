@@ -39,6 +39,46 @@ def supported_exception_claims(paragraph, evidence):
     return True
 
 
+def cited_call(topic, evidence):
+    """Describe an explicit method call when generation fails for a named operation."""
+    terms = {re.sub(r"(?:ion|ing|ed|s)$", "", w) for w in re.findall(r"\w+", topic.lower())}
+    from app.services import parser_service
+    if not parser_service.HAS_TREE_SITTER:
+        return ""
+    for item in evidence:
+        language = item.get("language")
+        if language not in {"javascript", "typescript"}:
+            continue
+        tree = parser_service.get_parser(language).parse(item["content"].encode())
+        nodes = [tree.root_node]
+        while nodes:
+            node = nodes.pop()
+            nodes.extend(reversed(node.named_children))
+            if node.type != "call_expression" or node.has_error:
+                continue
+            target = node.child_by_field_name("function")
+            args = node.child_by_field_name("arguments")
+            if target is None or target.type != "member_expression" or not args or not args.named_children:
+                continue
+            field = target.child_by_field_name("property")
+            arg = args.named_children[0]
+            if not field or field.text.decode().lower() not in terms:
+                continue
+            if arg.type not in {"identifier", "member_expression"}:
+                continue
+            name = re.sub(r"\s+", "", target.text.decode())
+            value = arg.text.decode()
+            if not all(re.fullmatch(r"[\w$]+(?:\.[\w$]+)*", v) for v in (name, value)):
+                continue
+            start = item["start_line"] + target.start_point[0]
+            end = item["start_line"] + arg.end_point[0]
+            text = (f"The source calls `{name}` with `{value}` as its first argument. "
+                    f"[{item['file_path']}:L{start}-L{end}]")
+            if has_valid_citations(text, evidence):
+                return text
+    return ""
+
+
 class RAGService:
     def __init__(self):
         self.vector_service = VectorService()
@@ -260,9 +300,17 @@ class RAGService:
             for index, item in enumerate(evidence, 1):
                 citation = f"[{item['file_path']}:L{item['start_line']}-L{item['end_line']}]"
                 paragraph = paragraph.replace(f"[S{index}]", citation)
-            if (has_valid_citations(paragraph, evidence) and not re.search(r"\[S\d+\]", paragraph)
-                    and supported_exception_claims(paragraph, evidence)):
-                return paragraph.strip()
+            if has_valid_citations(paragraph, evidence) and not re.search(r"\[S\d+\]", paragraph):
+                if supported_exception_claims(paragraph, evidence):
+                    return paragraph.strip()
+                # A final citation group scopes this paragraph. Keep independently
+                # supported sentences while dropping the rejected exception claim.
+                refs = re.fullmatch(r"([^\[]+?)\s*((?:\[[^\]\n]+:L\d+-L\d+\]\s*)+)\.?", paragraph.strip(), re.S)
+                if refs:
+                    kept = [s for s in re.split(r"(?<=[.!?])\s+", refs[1])
+                            if supported_exception_claims(s + " " + refs[2], evidence)]
+                    if kept:
+                        return " ".join(kept) + " " + refs[2].strip()
             if paragraph.strip():
                 rejected_prose = True
             return ""
@@ -298,7 +346,15 @@ class RAGService:
                 for topic in topics:
                     prompt = user_prompt
                     if topic:
-                        prompt += f"\nAnswer only this part of the question: {topic}. Use the implementation when shown. "
+                        # A URI or a database name alone cannot establish a migration.
+                        if re.fullmatch(r"(?:database\s+|schema\s+)?migrations?", topic, re.I) and not any(
+                            re.search(r"\bmigrat\w*|\balter\s+table\b|\b(?:alembic|liquibase|flyway)\b",
+                                      item["content"], re.I) for item in evidence
+                        ):
+                            if topic not in missing_topics:
+                                missing_topics.append(topic)
+                            continue
+                        prompt = user_prompt.rsplit("\nQuestion: ", 1)[0] + f"\nAnswer only this part of the question: {topic}. Use the implementation when shown. "
                         prompt += "If these excerpts do not demonstrate this specific behavior, reply INSUFFICIENT_EVIDENCE."
                     accepted = False
                     instructions = system_prompt + " Explain normal execution first. Omit incidental error handling unless asked."
@@ -315,8 +371,18 @@ class RAGService:
                         if accepted or not rejected_prose:
                             break
                         instructions += " Your previous answer failed validation. Return one directly supported sentence ending in [S1] or the correct evidence ID."
-                    if topic and not accepted and topic not in missing_topics:
-                        missing_topics.append(topic)
+                    if not accepted:
+                        fact = cited_call(topic or query, evidence)
+                        if fact:
+                            fact = "**From the source code**\n\n" + fact + "\n\n"
+                            if origin != "model":
+                                origin = "excerpt"
+                            full_response_text += fact
+                            yield f"data: {json.dumps({'type': 'token', 'content': fact})}\n\n"
+                            if topic in missing_topics:
+                                missing_topics.remove(topic)
+                        elif topic and topic not in missing_topics:
+                            missing_topics.append(topic)
             except ProviderUnavailable:
                 origin = "provider_error"
                 notice = "Model provider unavailable. The source excerpts above are available for inspection."
