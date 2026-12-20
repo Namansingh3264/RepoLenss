@@ -1,35 +1,153 @@
-# RepoLens
+﻿# RepoLens
 
-**Intelligent Codebase Understanding Engine**
+![React](https://img.shields.io/badge/React-frontend-20232a) ![FastAPI](https://img.shields.io/badge/FastAPI-backend-087e76) ![ONNX Runtime](https://img.shields.io/badge/ONNX_Runtime-CPU_inference-51419b)
 
-[Project repository](https://github.com/Namansingh3264/RepoLenss)
+**Ask a question about a codebase, then open the exact lines behind the answer.**
+
+When you join a project, finding a file is only half the work. You still need to understand what calls it, how it fits into the application and whether an explanation matches the code. RepoLens gives a public GitHub repository or a local ZIP a searchable workspace with cited chat, an import graph and a way to measure search quality.
+
+[Open the live demo](https://repolens-black.vercel.app) · [Browse the source](https://github.com/Namansingh3264/RepoLenss) · [Read the engineering log](DEVELOPMENT_PROGRESS.md)
 
 ![RepoLens landing page](docs/images/landing.png)
 
-RepoLens turns a public source repository or local ZIP into a searchable workspace. Ask a question, inspect the retrieved lines, follow module imports, and evaluate retrieval against files you expect to find. Accounts, source files, embeddings and conversations live on your own backend.
+## Try it in five minutes
 
-## Run on Windows
+Create an account, connect a small public repository or upload a source ZIP, and wait for **Ready**. Ask about a named function, open a citation, then ask a follow-up in the same chat. For example, on MarkupSafe, try *“How does escape handle an object with __html__?”*
 
-Use Python 3.11, Node.js 20 or newer, and two PowerShell terminals. The first model download needs internet access. Allow several gigabytes for Python packages, model caches and indexes.
+| Workspace | What you can do |
+| --- | --- |
+| **Chat** | Ask about implementation details, continue a conversation and open syntax-highlighted source at a cited line range. The browser can remember Groq consent per account and repository. Revoke it in **Profile & Settings**. |
+| **Architecture** | Explore files as nodes and resolved imports as edges. Follow a dependency from one module to another. |
+| **Benchmarks** | Pair a question with the files you expect search to find. Inspect the top five results, precision, mean reciprocal rank and latency. Runs are saved for comparison. |
+| **Automated Documentation** | Generate and copy a Markdown README draft from the indexed inventory. If generation is unavailable, the Docs workspace produces a file and language summary. Review generated setup instructions before using them. |
 
-From the repository root in the first terminal:
+| Inspect a citation | Explore imports |
+| :---: | :---: |
+| ![Source viewer opened at a cited line range](docs/images/citation-viewer.png) | ![Interactive repository import graph](docs/images/architecture.png) |
+
+## System architecture
+
+```mermaid
+flowchart LR
+    UI["Browser workspace"] --> API["Authenticated FastAPI routes"]
+    subgraph Services
+        I["Indexing"]
+        Q["Chat and retrieval"]
+        G["Graph, benchmarks and docs"]
+    end
+    API --> I
+    API --> Q
+    API --> G
+    I --> DB["Repository records and file inventory"]
+    I --> IDX["Chroma vectors and BM25 index"]
+    Q --> IDX
+    Q --> DB
+    G --> DB
+    G --> IDX
+    Q --> LLM["Configured model provider"]
+```
+
+| Layer | Technology and purpose |
+| --- | --- |
+| Browser | React and Vite build the workspace. React Flow displays module relationships, GSAP animates transitions, and a service worker caches the application shell. |
+| API and accounts | FastAPI exposes repository-scoped routes and streams chat over server-sent events (SSE). JWTs authenticate requests. SQLAlchemy manages accounts, repository ownership, chats and evaluation records. |
+| Code understanding | Tree-Sitter finds syntax boundaries in supported languages. Import resolution supplies graph edges. MiniLM encodes chunks into vectors; the cloud image runs a quantized model on CPU with ONNX Runtime. |
+| Search | ChromaDB stores dense vectors for similarity search. BM25 ranks lexical matches, which are especially useful for identifiers. |
+| Generation | The hosted backend uses Groq with `openai/gpt-oss-20b`. Gemini and Ollama integrations are available. Credential-free local mode streams retrieved source excerpts. |
+
+## From repository to searchable chunks
+
+A *chunk* is a passage of code stored with its path and line range. These coordinates connect search results back to the source viewer.
+
+```mermaid
+flowchart TD
+    GH["Public GitHub snapshot"] --> V["Validate input and enforce size limits"]
+    ZIP["Local ZIP upload"] --> V
+    V --> F["Extract safely and inventory eligible files"]
+    F --> P["Parse source and collect imports"]
+    P --> C["Split by syntax or overlapping line windows"]
+    C --> E["Reuse cached vectors or embed batches"]
+    E --> D["Store vectors and source ranges in Chroma"]
+    C --> B["Build BM25 from the same passages"]
+    D --> R["Publish ready status after persistence"]
+    B --> R
+```
+
+Indexing reports processed chunks, total chunks, elapsed time and phase timings. Selected generated assets, including npm lockfiles, remain viewable without consuming embedding time. Dependency questions favor declarations in package manifests.
+
+## How a question becomes an answer
+
+Retrieval-augmented generation (RAG) gives the model excerpts from the selected repository at question time. This lets the reader check the evidence for each explanation.
+
+```mermaid
+flowchart TD
+    Q["Question in an owned chat session"] --> H["Resolve follow-ups using recent session context"]
+    H --> V["Dense similarity search"]
+    H --> K["BM25 keyword search"]
+    V --> R["Fuse ranks and prioritize relevant files or symbols"]
+    K --> R
+    R --> S["Select diverse excerpts and bound their line ranges"]
+    S --> UI["Stream citation previews"]
+    S --> M["Generate from numbered source excerpts"]
+    M --> C["Resolve evidence IDs and validate cited ranges"]
+    C --> A["Stream supported explanations and identify gaps"]
+    S --> L["Local mode: stream labeled excerpts"]
+    A --> DB["Save response and citations in chat history"]
+    L --> DB
+```
+
+**Hybrid retrieval.** Dense search can find related ideas with different wording. BM25 can find an exact function name that semantic search ranks poorly. Reciprocal rank fusion (RRF) combines the two ordered lists. A chunk at rank `r` contributes `1 / (60 + r)` from that list, with ranks starting at one. A chunk found by both receives both contributions. The backend then adjusts for explicit filenames and symbols, relevant manifests and generated assets before selecting context.
+
+**Grounding.** The model cites excerpt IDs such as `[S1]`. RepoLens resolves those IDs to file paths and line ranges and checks them against the text actually shown to the model. An invalid answer can receive one constrained retry. When only part of a question is supported, chat can explain that part and identify the gap. A valid citation establishes a source location; readers should still check the interpretation.
+
+## Indexing performance
+
+The worker reuses its loaded model. It groups inputs of similar length to reduce padding and bounds each ONNX batch by token count. A bounded in-memory cache keys vectors by repository, embedding model and content digest, so a warm reindex can reuse unchanged chunks without sharing entries between repositories.
+
+**Controlled Paarley run.** All three rows used the same ZIP at revision `5b4898a`, one CPU, 512 MiB RAM, no swap, a fresh process and a local SQLite snapshot sink. Times are seconds.
+
+| Worker | Chunks | Model init | Embedding | Chroma insert | Index snapshot | End to end |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Original | 816 | 0.20 | 33.38 | 1.05 | 0.56 | **36.92** |
+| Original, generated assets excluded | 485 | 0.16 | 15.22 | 0.59 | 0.19 | **17.67** |
+| Optimized, same exclusion | 485 | 0.24 | 12.85 | 0.56 | 0.23 | **14.89** |
+
+Total indexing time fell **59.7%** with both changes. On the same 485 chunks, embedding time fell **15.6%**. The optimized process peaked at **244.1 MiB**. Total time includes work outside the four timed phases.
+
+On Render Free, the same ZIP took **347.67 s before** and **162.87 s after**. One warm reindex took **21.42 s**, with **485/485 cache hits**. These are individual measurements on one project. The original three-query quality check still found the expected file in the top five for two queries, while mean reciprocal rank fell from **0.40 to 0.25**. A later production replay after retrieval changes ranked the expected file first for all three. This small benchmark measures retrieval order; it does not measure answer accuracy. [Benchmark record and conditions](DEVELOPMENT_PROGRESS.md)
+
+## Storage and deployment
+
+```mermaid
+flowchart LR
+    B["Browser"] --> V["Vercel Hobby: React frontend"]
+    B --> API["Render Free: FastAPI worker"]
+    V -->|"API rewrite"| API
+    API --> W["Worker disk: source and Chroma"]
+    API --> PG["Supabase Free: private PostgreSQL schema"]
+    PG -->|"Restore source and stored vectors"| W
+    API -->|"Approved external generation"| GROQ["Groq"]
+```
+
+**Locally**, SQLite holds relational records; the filesystem holds source and Chroma collections. **In production**, Supabase PostgreSQL holds accounts, sessions, messages, inventory and evaluation runs. The same private schema stores original source archives in parts and compressed index batches containing existing vectors. Render restores source and Chroma on demand after its ephemeral disk is replaced. BM25 can be rebuilt from stored chunks. These snapshots consume database storage. A production restart check recovered prior chat, exact source bytes and a cited answer. [Backend health](https://repolens-api-dadh.onrender.com/health)
+
+## Run locally
+
+### Windows with PowerShell
+
+Install Python 3.11 and Node.js 20 or newer. From the repository root, run the following in the first terminal. The first embedding-model download needs internet access.
 
 ```powershell
 cd backend
 py -3.11 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-```
-
-For a **fresh checkout**, generate the ignored configuration once. Preserve the existing file and signing key when restarting an installation.
-
-```powershell
 if (-not (Test-Path .env)) {
     .\.venv\Scripts\python.exe -c "from pathlib import Path; import secrets; Path('.env').write_text(Path('.env.example').read_text().replace('SECRET_KEY=', 'SECRET_KEY='+secrets.token_urlsafe(48), 1))"
 }
 .\.venv\Scripts\python.exe -m uvicorn main:app --host 127.0.0.1 --port 8000
 ```
 
-From the repository root in the second terminal:
+In a second terminal, starting at the repository root:
 
 ```powershell
 cd frontend
@@ -37,68 +155,67 @@ npm.cmd ci
 npm.cmd run dev -- --host 127.0.0.1
 ```
 
-Open [the workspace](http://127.0.0.1:5173). Create an account and choose **Connect Repository / Upload ZIP**. Once indexing reaches **ready**, open Chat, Architecture, Benchmarks or Docs. Interactive API schemas are available in [FastAPI docs](http://127.0.0.1:8000/docs).
+Open `http://127.0.0.1:5173`. The local API explorer is at `http://127.0.0.1:8000/docs`.
 
-This checkout already has a Python 3.11 environment, a generated local secret and MiniLM weights under `backend/data/models`. On this machine start Uvicorn directly using the environment above.
+### Docker Compose
 
-## Configuration
+From the repository root, create `backend/.env` from the example and set a private signing key of at least 32 characters. Keep the same key across restarts. With Docker running:
 
-Read configuration relative to the backend working directory. Browser variables are public build inputs. Keep credentials exclusively in the backend environment.
+```powershell
+docker compose up --build
+```
 
-| Variable | Purpose |
+Open `http://127.0.0.1:8080`. Nginx serves the frontend and proxies API streams. Compose mounts `backend/data` for persistence and exposes the API on loopback port 8001 by default. Native Windows and Compose use separate default database and index paths.
+
+### Environment configuration
+
+Start with the [backend template](backend/.env.example) and [frontend template](frontend/.env.example). The values below are placeholders. Only the backend should receive credentials.
+
+| Setting | What to configure |
 | --- | --- |
-| APP_ENV | Environment label reported by the health endpoint |
-| SECRET_KEY, ALGORITHM, ACCESS_TOKEN_EXPIRE_MINUTES | JWT signing secret, signing algorithm (HS256 by default) and token lifetime |
-| ALLOWED_ORIGINS | Comma-separated exact browser origins for cross-origin clients |
-| DATABASE_URL | Async SQLAlchemy connection URL. The verified configuration uses SQLite and aiosqlite |
-| STORAGE_DIR, CHROMA_PERSIST_DIR | Persistent source checkout and dense index directories |
-| EMBEDDING_MODEL_NAME | SentenceTransformer model identifier or local model directory |
-| LLM_PROVIDER | `local`, `gemini`, `groq` or `ollama` |
-| GEMINI_API_KEY, GEMINI_MODEL, GEMINI_EMBEDDING_MODEL | Google API credential and generation model. Remote embedding requests require REMOTE_EMBEDDINGS=true and explicit consent for each operation |
-| GROQ_API_KEY, GROQ_MODEL | Groq API credential and generation model |
-| OLLAMA_BASE_URL, OLLAMA_MODEL | Running Ollama service and installed model name |
-| VITE_API_URL | API base including `/api`. Defaults to the same-origin proxy |
+| `SECRET_KEY`, `ALLOWED_ORIGINS` | A stable signing secret and the exact browser origins allowed to call the API. |
+| `DATABASE_URL`, `STORAGE_DIR`, `CHROMA_PERSIST_DIR` | Local relational database URL, source directory and vector directory. The template supplies working development defaults. |
+| `EMBEDDING_MODEL_NAME`, `REMOTE_EMBEDDINGS` | Local model identifier or path. Leave remote embeddings disabled for local inference. |
+| `LLM_PROVIDER`, `GROQ_API_KEY`, `GROQ_MODEL` | For Groq generation, select the provider and supply its key and model on the backend. Local excerpt mode needs no provider key. |
+| `GEMINI_API_KEY`, `GEMINI_MODEL`, `OLLAMA_BASE_URL`, `OLLAMA_MODEL` | Configure only the alternative provider you use. |
+| `SUPABASE_DB_URL` | Private PostgreSQL session-pooler connection for the cloud worker. |
+| `VITE_API_URL` | Public API base including `/api`. Defaults to the same-origin route locally. |
 
-The credential-free local mode streams retrieved source excerpts. Generated natural-language answers require a working model provider. Chat reports provider failures and retains retrieved excerpts. Symbol explanations label local fallback output. A Gemini embedding request sends indexed text to Google. Keep REMOTE_EMBEDDINGS=false for local embeddings. With LLM_PROVIDER=groq, set GROQ_API_KEY only in backend/.env. The workspace requests confirmation before sending retrieved content to a remote provider. Accepted generated answers are labeled with the provider.
+```dotenv
+# backend/.env — optional Groq configuration
+LLM_PROVIDER=<provider-name>
+GROQ_API_KEY=<your-private-provider-key>
+GROQ_MODEL=<supported-model-id>
+```
 
-## Architecture and retrieval
+## Repository map
 
-React, Vite, GSAP, React Flow and the highlighted source viewer share one authenticated FastAPI service. SQLite stores ownership, inventory, sessions, messages and benchmark runs. Chroma persists chunk text, vectors and citation ranges. BM25 builds its sparse index from the same chunks and can restore it from Chroma after restart.
+```text
+backend/
+  app/api/          Authentication, repositories, chat, graph and evaluation routes
+  app/services/     Parsing, retrieval, generation, evaluation and snapshot restoration
+  app/models/       Relational data models
+  app/onnx_minilm.py
+  tests/            Regression tests, capacity probes and live smoke scripts
+  Dockerfile.cloud  CPU-only deployment image
+frontend/
+  src/pages/        Dashboard and workspace views
+  src/components/   Chat, source viewer, graph and settings controls
+  src/services/     API client, streamed responses and consent handling
+docs/images/        Screenshots used above
+docker-compose.yml   Local services and persistent volume
+render.yaml          Cloud backend configuration
+```
 
-The [architecture guide](INTERVIEW_GUIDE.md) describes ingest limits, chunking, retrieval, source validation, graph resolution, scoring, routes and storage. The [development record](DEVELOPMENT_PROGRESS.md) contains executed checks and outstanding verification.
+## Known limits
 
-## Verification
+- Import graphs cover statically resolved repository imports. Runtime dispatch, dynamic imports and external systems can be missing.
+- Retrieval depends on the indexed text and query. Open the cited lines when a conclusion matters; generated README drafts also need review.
+- Render Free can sleep, and its worker disk is ephemeral. Supabase Free can pause after inactivity. Cold starts, shared quotas and remote provider availability affect response times. Sustained multi-user throughput has not been measured.
+- The PWA can load its cached shell offline. Authentication, indexing and chat require a reachable backend.
 
-In `backend`, run the unit suite with `.\.venv\Scripts\python.exe -m pytest`. To include the live workflow, start both development servers, set `$env:REPOLENS_LIVE_TESTS='1'` and rerun pytest. The workflow creates a disposable QA account and checks public downloads, ZIP ingestion, empty inputs, reindex, chat, citations, graph and benchmark history. Use a local test database.
+## Maintainer and license
 
-In `frontend`, run `npm.cmd run build`, then `npm.cmd run preview -- --host 127.0.0.1 --port 4173`. With Chrome installed, install Playwright in the backend virtual environment and run `backend\.venv\Scripts\python.exe backend\tests\browser_workflow.py` from the repository root. The browser workflow creates local QA data. The production service worker supports offline shell navigation. Indexing, authentication and chat require the API.
+Maintained by **[Naman Singh (@Namansingh3264)](https://github.com/Namansingh3264)**. [Report an issue](https://github.com/Namansingh3264/RepoLenss/issues).
 
-## Deployment
-
-The [RepoLens frontend](https://repolens-black.vercel.app) is deployed on Vercel Hobby. The [Render Free backend](https://repolens-api-dadh.onrender.com/health) serves the ONNX retrieval engine and Groq chat. Supabase Free stores accounts, chat and private repository snapshots. The [frontend health route](https://repolens-black.vercel.app/api/health) reaches the same worker. The [RepoLens source repository](https://github.com/Namansingh3264/RepoLenss) contains the maintained source snapshot. Earlier history is preserved in the [original deployment repository](https://github.com/Namansingh3264/RepoLens).
-
-The local regression run on December 18 passed all 21 tests, including the Docker API workflow. Mobile Chrome loaded the public landing and login routes without horizontal overflow or console errors. The public PWA manifest returned HTTP 200. Live Groq generation through Docker has been verified using `openai/gpt-oss-20b`. The client receives source citations first, followed by generated paragraphs as they pass the citation check. From the repository root, run `backend\.venv\Scripts\python.exe backend\tests\live_model_review.py --base http://127.0.0.1:8080/api --smoke` for the opt-in public-source check. This uses the configured Groq account's token allowance. File and line checks verify the cited location. Chat withholds a paragraph if a sentence attributing exception behaviour cannot be found in its cited lines. Other explanations remain generated interpretations. For example, timestamp expiry alone does not establish replay prevention.
-
-**Local Docker.** Configure `backend/.env` first, start the Docker engine and run `docker compose up --build` from the root. Nginx serves the frontend on localhost:8080 and proxies API streams to FastAPI. Compose mounts `backend/data` for SQLite, repository snapshots, Chroma and the model cache. The container API binds to localhost:8001 by default. Override REPOLENS_API_PORT if needed. Native Windows and Compose use separate default databases, checkouts and Chroma directories. Use a consistent backup of the database and data directories when moving an installation.
-
-**Vercel frontend.** Select `frontend` as the root, Vite as the framework, `npm run build` as the build command and `dist` as the output. Set `VITE_API_URL` to your own HTTPS backend followed by `/api`, and add the frontend origin to `ALLOWED_ORIGINS`. Rebuild after changing the API address. The checked-in rewrite handles SPA navigation.
-
-Render Free can sleep while idle and has ephemeral local disk. Supabase Free can pause after inactivity. The pilot shares its database quota between relational data and snapshot parts. The [capacity probe](backend/tests/cloud_capacity_probe.py) exercised 1,500 synthetic chunks within 512 MiB. Production concurrency and sustained throughput have not been measured. [Render limits](https://render.com/docs/free) and [Supabase quotas](https://supabase.com/pricing).
-
-**Render and Supabase pilot.** The [Render blueprint](render.yaml) selects Free and builds the cloud-only ONNX image. Configure the database session-pooler URI as `SUPABASE_DB_URL` and the Groq credential as `GROQ_API_KEY` in the service's secret environment. The blueprint generates a signing secret. Keep it stable across deployments. Accounts, chat, original source archives and compressed vector batches use the private `repolens_private` PostgreSQL schema and share the database quota. The worker restores checkouts and indexes on demand.
-
-**Production verification, December 19, 2026.** Registration, login, ZIP ingestion, Groq streaming and the citation to `fees.py` lines 1-2 passed on Render. After Render replaced the worker, the same account recovered its chat history and exact source bytes and received a new model-generated answer through Vercel. Public GitHub ingestion indexed nine files from `pypa/sampleproject`. Mobile Chrome reached chat and displayed the saved repository on the dashboard with zero console or page errors. Both test repositories were deleted.
-
-## Maintainer
-
-[Naman Singh (@Namansingh3264)](https://github.com/Namansingh3264) is the sole current maintainer of RepoLens. Report issues in the [RepoLens issue tracker](https://github.com/Namansingh3264/RepoLenss/issues).
-
-## Attribution
-
-RepoLens is derived from Code_Chat_AI. The [MIT license](LICENSE) includes the original copyright notice.
-
-## Workspace screenshots
-
-![Source citation viewer](docs/images/citation-viewer.png)
-
-![Repository architecture graph](docs/images/architecture.png)
+RepoLens is derived from **Code_Chat_AI**. The [MIT license](LICENSE) preserves the original copyright notice.
