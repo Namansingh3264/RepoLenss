@@ -2,9 +2,13 @@
 
 ![React](https://img.shields.io/badge/React-frontend-20232a) ![FastAPI](https://img.shields.io/badge/FastAPI-backend-087e76) ![ONNX Runtime](https://img.shields.io/badge/ONNX_Runtime-CPU_inference-51419b)
 
-**Ask a question about a codebase, then open the exact lines behind the answer.**
+# RepoLens — Intelligent Codebase Understanding Engine
 
-When you join a project, finding a file is only half the work. You still need to understand what calls it, how it fits into the application and whether an explanation matches the code. RepoLens gives a public GitHub repository or a local ZIP a searchable workspace with cited chat, an import graph and a way to measure search quality.
+RepoLens is an AI-powered codebase analysis platform that helps developers explore, understand, and navigate unfamiliar software repositories through natural language.
+
+Powered by Retrieval-Augmented Generation (RAG), it transforms GitHub repositories and local codebases into interactive knowledge workspaces, enabling developers to ask technical questions, receive detailed explanations with precise source-code citations, visualize dependencies, evaluate retrieval performance, and generate automated documentation.
+
+By combining AST-based code parsing, semantic search, hybrid retrieval, and large language models, RepoLens simplifies code comprehension, developer onboarding, and architectural exploration.
 
 [Open the live demo](https://repolens-black.vercel.app) · [Browse the source](https://github.com/Namansingh3264/RepoLenss) · [Read the engineering log](DEVELOPMENT_PROGRESS.md)
 
